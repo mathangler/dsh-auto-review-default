@@ -1,0 +1,11 @@
+{
+  "name": "dsh-auto-review-default",
+  "private": true,
+  "description": "DeepSeek Harness skill: offer Auto review as the default session permission, with upgrade-safe reapply, undo, and native-support cleanup.",
+  "scripts": {
+    "test": "node --test tests/run.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
