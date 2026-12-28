@@ -1,5 +1,5 @@
 ---
-name: auto-review-default
+name: dsh-auto-review-default
 description: 为 DSH「设置 → 会话默认权限」加入自动审查选项。升级覆盖安装目录后自动失效且不读取隐藏偏好；重跑即可适配并清除上次选择，DSH 原生支持后清理并提示。
 disable-model-invocation: true
 ---

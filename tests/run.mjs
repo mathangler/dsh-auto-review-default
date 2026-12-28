@@ -195,7 +195,7 @@ function setupBaseline() {
     client: fs.readFileSync(base.client, 'utf8'),
     settings: fs.readFileSync(base.settings, 'utf8'),
   };
-  for (const [kind, marker] of [['backend', 'auto-review-default:backend:v2'], ['client', 'auto-review-default:client:v2'], ['settings', 'auto-review-default:settings:v2']]) {
+  for (const [kind, marker] of [['backend', 'auto-review-default:backend:v3'], ['client', 'auto-review-default:client:v3'], ['settings', 'auto-review-default:settings:v3']]) {
     assert.doesNotMatch(pristine[kind], new RegExp(marker));
   }
 }
@@ -213,13 +213,46 @@ test('fresh apply patches install files only; profile stays byte-identical', () 
   assert.equal(result.json.legacyAlias, false);
   assert.equal(result.json.preference, false);
   assert.equal(result.json.restartRequired, true);
-  assert.match(fs.readFileSync(f.backend, 'utf8'), /auto-review-default:backend:v2/);
-  assert.match(fs.readFileSync(f.client, 'utf8'), /auto-review-default:client:v2/);
-  assert.match(fs.readFileSync(f.settings, 'utf8'), /auto-review-default:settings:v2/);
+  assert.match(fs.readFileSync(f.backend, 'utf8'), /auto-review-default:backend:v3/);
+  assert.match(fs.readFileSync(f.client, 'utf8'), /auto-review-default:client:v3/);
+  assert.match(fs.readFileSync(f.settings, 'utf8'), /auto-review-default:settings:v3/);
   assert.equal(fs.readFileSync(f.patch, 'utf8'), profileBefore);
   assert.equal(hash(f.patch), profileHash);
   assert.equal(permissionConfig(f.patch), null);
   assert.equal(fs.existsSync(f.state), false);
+});
+
+test('migrates v2 patches to the dsh- prefixed skill state path', () => {
+  const f = createFixture();
+  assert.equal(run(f, ['--json']).status, 0);
+  const expected = {
+    backend: fs.readFileSync(f.backend, 'utf8'),
+    client: fs.readFileSync(f.client, 'utf8'),
+    settings: fs.readFileSync(f.settings, 'utf8'),
+  };
+  const toV2 = (kind, text) => {
+    let result = text.replace(`auto-review-default:${kind}:v3`, `auto-review-default:${kind}:v2`);
+    if (kind !== 'client') {
+      result = result.replace(
+        '"skills", "dsh-auto-review-default", ".state.json"',
+        '"skills", "auto-review-default", ".state.json"',
+      );
+    }
+    return result;
+  };
+  fs.writeFileSync(f.backend, toV2('backend', expected.backend));
+  fs.writeFileSync(f.client, toV2('client', expected.client));
+  fs.writeFileSync(f.settings, toV2('settings', expected.settings));
+
+  const migrated = run(f, ['--json']);
+  assert.equal(migrated.status, 0, migrated.stderr || migrated.stdout);
+  assert.equal(migrated.json.status, 'applied');
+  assert.deepEqual(migrated.json.changed, ['backend', 'client', 'settings']);
+  assert.equal(fs.readFileSync(f.backend, 'utf8'), expected.backend);
+  assert.equal(fs.readFileSync(f.client, 'utf8'), expected.client);
+  assert.equal(fs.readFileSync(f.settings, 'utf8'), expected.settings);
+  assert.match(expected.backend, /"skills", "dsh-auto-review-default", "\.state\.json"/);
+  assert.match(expected.settings, /"skills", "dsh-auto-review-default", "\.state\.json"/);
 });
 
 test('dry-run changes nothing', () => {
@@ -324,7 +357,7 @@ test('upgrade overwrite plus rerun discards prior selection and leaves no residu
   assert.deepEqual(rerun.json.changed, ['backend', 'client', 'settings', 'preference']);
   assert.equal(fs.existsSync(f.state), false);
   assert.equal(permissionConfig(f.patch), null);
-  assert.match(fs.readFileSync(f.backend, 'utf8'), /auto-review-default:backend:v2/);
+  assert.match(fs.readFileSync(f.backend, 'utf8'), /auto-review-default:backend:v3/);
 });
 
 test('rerun while already patched clears selection without rewriting code', () => {
@@ -370,7 +403,7 @@ test('repairs only a missing settings patch', () => {
   assert.deepEqual(result.json.changed, ['settings']);
   assert.equal(fs.readFileSync(f.backend, 'utf8'), backendAfter);
   assert.equal(fs.readFileSync(f.client, 'utf8'), clientAfter);
-  assert.match(fs.readFileSync(f.settings, 'utf8'), /auto-review-default:settings:v2/);
+  assert.match(fs.readFileSync(f.settings, 'utf8'), /auto-review-default:settings:v3/);
 });
 
 test('native support cleans skill artifacts without enabling native Auto review', () => {
@@ -565,6 +598,6 @@ test('patched permission backend reads the preference only while patches are liv
   ]);
 
   fs.writeFileSync(f.backend, pristine.backend);
-  assert.doesNotMatch(pristine.backend, /DSH_AUTO_REVIEW_DEFAULT_STATE|autoReviewDefaultSelected|auto-review-default:backend:v2/);
+  assert.doesNotMatch(pristine.backend, /DSH_AUTO_REVIEW_DEFAULT_STATE|autoReviewDefaultSelected|auto-review-default:backend:v3/);
   assert.equal(fs.existsSync(f.state), true, 'upgrade leaves only inert skill-owned state');
 });

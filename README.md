@@ -35,23 +35,25 @@
 
 ## 安装
 
-Windows PowerShell，将仓库放到用户级 skill 目录，目录名保持 `auto-review-default`：
+Windows PowerShell，将仓库放到用户级 skill 目录，目录名保持 `dsh-auto-review-default`：
 
 ```powershell
-git clone https://github.com/mathangler/dsh-auto-review-default.git "$HOME\.dsh\skills\auto-review-default"
+git clone https://github.com/mathangler/dsh-auto-review-default.git "$HOME\.dsh\skills\dsh-auto-review-default"
 ```
 
 macOS / Linux：
 
 ```sh
-git clone https://github.com/mathangler/dsh-auto-review-default.git ~/.dsh/skills/auto-review-default
+git clone https://github.com/mathangler/dsh-auto-review-default.git ~/.dsh/skills/dsh-auto-review-default
 ```
 
-若自定义过 `DSH_HOME`，放到 `$DSH_HOME/skills/auto-review-default`。DSH 会从独立 skill 目录发现 `SKILL.md`。
+若自定义过 `DSH_HOME`，放到 `$DSH_HOME/skills/dsh-auto-review-default`。DSH 会从独立 skill 目录发现 `SKILL.md`。
+
+旧版安装目录和调用名为 `auto-review-default`。升级到本版时请使用新目录名并改用 `/dsh-auto-review-default`，不要同时保留两个同名 Skill；旧版 profile 残留和旧状态会在新版运行时清理。
 
 ## 使用
 
-在 DSH 中执行 `/auto-review-default`（或让助手运行该 Skill）。脚本做完全部工作，日常不需要额外检查或页面操作。
+在 DSH 中执行 `/dsh-auto-review-default`（或让助手运行该 Skill）。脚本做完全部工作，日常不需要额外检查或页面操作。
 
 首次应用成功后**重启 DSH Web 宿主一次**，然后打开：
 
@@ -66,7 +68,7 @@ git clone https://github.com/mathangler/dsh-auto-review-default.git ~/.dsh/skill
 
 DSH 升级覆盖安装文件后，无需做任何清理：重启并刷新后的新宿主不包含该 Skill 的任何选项或行为。**不要**在未重跑前期待自动审查仍生效；新会话使用原生默认权限。
 
-需要时再次执行 `/auto-review-default`：
+需要时再次执行 `/dsh-auto-review-default`：
 
 - 三个补丁都被覆盖：重新写入安装目录补丁，清除上次偏好；重启后在设置中重新选择。
 - 补丁仍完整但之前选过自动审查：只清除偏好，立即回到原生默认；代码不重写，无需重启。
@@ -90,7 +92,7 @@ node scripts/auto-review-default.mjs --undo
 - `@deepseek-ai/dsh-permission-presets/lib/index.js`
 - `@deepseek-ai/dsh-client-ui-permission-presets/lib/client.js`
 - `@deepseek-ai/dsh-settings/lib/index.js`
-- Skill 目录的 `.state.json`，仅含 `{"version":1,"selection":"auto"}`；已加入 `.gitignore`
+- Skill 目录（`$DSH_HOME/skills/dsh-auto-review-default`）的 `.state.json`，仅含 `{"version":1,"selection":"auto"}`；已加入 `.gitignore`
 - 仅在发现旧版残留时清理 profile `cordis.patch.yml` 的 `auto-review-default` 临时预设
 
 所有修改先精确匹配唯一锚点、在内存中生成候选并做 JS 语法检查，再原子写入；中途失败会回滚已写文件。不重启进程、不操控 GUI、不创建测试会话、不发起任何外部请求。偏好文件不包含对话内容、密钥或其他个人数据。
@@ -106,7 +108,7 @@ node --test tests/run.mjs
 # 或 npm test
 ```
 
-测试覆盖：全新应用保持 profile 字节不变、dry-run、幂等重跑、撤销、清除旧版 profile 残留并保留自定义权限配置、升级覆盖后不读取偏好、重跑丢弃上次选择、仅重新修补缺失文件、结构失配零写入、原生支持清理，以及设置保存拦截、设置视图覆盖和权限后端实际默认/回退行为。共 13 项。
+测试覆盖：全新应用保持 profile 字节不变、v2 补丁迁移到新状态路径、dry-run、幂等重跑、撤销、清除旧版 profile 残留并保留自定义权限配置、升级覆盖后不读取偏好、重跑丢弃上次选择、仅重新修补缺失文件、结构失配零写入、原生支持清理，以及设置保存拦截、设置视图覆盖和权限后端实际默认/回退行为。共 14 项。
 
 ## 目录
 

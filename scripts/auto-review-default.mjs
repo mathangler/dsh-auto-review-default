@@ -7,9 +7,11 @@ import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 
 const LEGACY_ALIAS = 'auto-review-default';
-const BACKEND_MARKER = 'auto-review-default:backend:v2';
-const CLIENT_MARKER = 'auto-review-default:client:v2';
-const SETTINGS_MARKER = 'auto-review-default:settings:v2';
+const SKILL_NAME = 'dsh-auto-review-default';
+const OLD_SKILL_NAME = 'auto-review-default';
+const BACKEND_MARKER = 'auto-review-default:backend:v3';
+const CLIENT_MARKER = 'auto-review-default:client:v3';
+const SETTINGS_MARKER = 'auto-review-default:settings:v3';
 const STATE_ENV = 'DSH_AUTO_REVIEW_DEFAULT_STATE';
 
 class UserError extends Error {}
@@ -18,7 +20,7 @@ const lines = (...values) => values.join('\n');
 
 const STATE_HELPERS = lines(
   'function autoReviewDefaultStatePath() {',
-  `\treturn process.env.${STATE_ENV} || join(process.env.DSH_HOME || join(homedir(), ".dsh"), "skills", "auto-review-default", ".state.json");`,
+  `\treturn process.env.${STATE_ENV} || join(process.env.DSH_HOME || join(homedir(), ".dsh"), "skills", "${SKILL_NAME}", ".state.json");`,
   '}',
   'function autoReviewDefaultSelected() {',
   '\ttry {',
@@ -32,7 +34,7 @@ const STATE_HELPERS = lines(
 
 const SETTINGS_STATE_HELPERS = lines(
   'function autoReviewDefaultStatePath() {',
-  `\treturn process.env.${STATE_ENV} || join(process.env.DSH_HOME || join(homedir(), ".dsh"), "skills", "auto-review-default", ".state.json");`,
+  `\treturn process.env.${STATE_ENV} || join(process.env.DSH_HOME || join(homedir(), ".dsh"), "skills", "${SKILL_NAME}", ".state.json");`,
   '}',
   'function autoReviewDefaultSelected() {',
   '\ttry {',
@@ -286,7 +288,12 @@ function yamlOptions(loaded) {
 }
 
 function autoReviewDefaultStatePath() {
-  return process.env[STATE_ENV] || path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'skills', 'auto-review-default', '.state.json');
+  return process.env[STATE_ENV] || path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'skills', SKILL_NAME, '.state.json');
+}
+
+function legacyAutoReviewDefaultStatePath() {
+  if (process.env[STATE_ENV]) return undefined;
+  return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'skills', OLD_SKILL_NAME, '.state.json');
 }
 
 function resolveContext(options) {
@@ -312,6 +319,7 @@ function resolveContext(options) {
     profileDir,
     patchPath,
     statePath: autoReviewDefaultStatePath(),
+    legacyStatePath: legacyAutoReviewDefaultStatePath(),
     yaml: loaded.yaml,
     yamlOpts: yamlOptions(loaded),
     dshVersion: installManifest.version,
@@ -353,6 +361,22 @@ function revertReplacements(text, replacements, name) {
 function verifyPatched(text, spec) {
   if (text.split(spec.marker).length !== 2) throw new UserError(`${spec.label} 的补丁标记异常；未写入任何文件。`);
   revertReplacements(text, spec.replacements, spec.label);
+}
+
+function upgradeV2Patch(text, spec) {
+  const oldMarker = `auto-review-default:${spec.kind}:v2`;
+  if (!text.includes(oldMarker)) return undefined;
+  let upgraded = replaceOnce(text, oldMarker, spec.marker, `${spec.label} 旧补丁迁移`);
+  if (spec.kind !== 'client') {
+    upgraded = replaceOnce(
+      upgraded,
+      '"skills", "auto-review-default", ".state.json"',
+      `"skills", "${SKILL_NAME}", ".state.json"`,
+      `${spec.label} 偏好路径迁移`,
+    );
+  }
+  verifyPatched(upgraded, spec);
+  return upgraded;
 }
 
 function looksNativeBackend(text) {
@@ -440,16 +464,29 @@ function atomicWrite(file, text) {
 }
 
 function buildPlan(target, mode) {
-  const source = { backend: fs.readFileSync(target.backend, 'utf8'), client: fs.readFileSync(target.client, 'utf8'), settings: fs.readFileSync(target.settings, 'utf8'), patch: fs.readFileSync(target.patchPath, 'utf8') };
+  const originals = { backend: fs.readFileSync(target.backend, 'utf8'), client: fs.readFileSync(target.client, 'utf8'), settings: fs.readFileSync(target.settings, 'utf8') };
+  const source = { patch: fs.readFileSync(target.patchPath, 'utf8') };
   const marked = {};
+  const migrated = new Set();
   for (const spec of TARGETS) {
-    marked[spec.kind] = source[spec.kind].includes(spec.marker);
-    if (marked[spec.kind]) verifyPatched(source[spec.kind], spec);
+    const original = originals[spec.kind];
+    if (original.includes(spec.marker)) {
+      verifyPatched(original, spec);
+      source[spec.kind] = original;
+      marked[spec.kind] = true;
+    } else {
+      const upgraded = upgradeV2Patch(original, spec);
+      source[spec.kind] = upgraded ?? original;
+      marked[spec.kind] = upgraded !== undefined;
+      if (marked[spec.kind]) migrated.add(spec.kind);
+    }
   }
   const native = !marked.backend && looksNativeBackend(source.backend);
   const document = parsePatch(source.patch, target);
   const legacyAlias = hasLegacyAlias(configOf(permissionRow(document, target), document));
-  const preference = fs.existsSync(target.statePath);
+  const preferencePaths = [...new Set([target.statePath, target.legacyStatePath].filter(Boolean))];
+  const existingPreferencePaths = preferencePaths.filter((file) => fs.existsSync(file));
+  const preference = existingPreferencePaths.length > 0;
 
   if (mode === 'status') {
     const state = native ? 'native' : TARGETS.every((spec) => marked[spec.kind]) ? 'applied'
@@ -465,11 +502,11 @@ function buildPlan(target, mode) {
   if (mode === 'undo') {
     for (const spec of TARGETS) {
       if (!marked[spec.kind]) continue;
-      addWrite(spec.kind, target[spec.kind], source[spec.kind], revertReplacements(source[spec.kind], spec.replacements, spec.label));
+      addWrite(spec.kind, target[spec.kind], originals[spec.kind], revertReplacements(source[spec.kind], spec.replacements, spec.label));
     }
     const cleanup = parsePatch(source.patch, target);
     if (cleanupLegacyAlias(cleanup, target)) addWrite('profile', target.patchPath, source.patch, render(cleanup));
-    if (preference) changes.push({ kind: 'preference', op: 'delete', file: target.statePath });
+    for (const file of existingPreferencePaths) changes.push({ kind: 'preference', op: 'delete', file });
     const codeChanged = changes.some((change) => ['backend', 'client', 'settings'].includes(change.kind));
     return { action: 'undo', status: changes.length ? 'undone' : 'already-clean', native, legacyAlias, preference, changed: changes, restartRequired: codeChanged };
   }
@@ -477,21 +514,24 @@ function buildPlan(target, mode) {
   if (native) {
     for (const spec of TARGETS) {
       if (!marked[spec.kind] || spec.kind === 'backend') continue;
-      addWrite(spec.kind, target[spec.kind], source[spec.kind], revertReplacements(source[spec.kind], spec.replacements, spec.label));
+      addWrite(spec.kind, target[spec.kind], originals[spec.kind], revertReplacements(source[spec.kind], spec.replacements, spec.label));
     }
     const cleanup = parsePatch(source.patch, target);
     if (cleanupLegacyAlias(cleanup, target)) addWrite('profile', target.patchPath, source.patch, render(cleanup));
-    if (preference) changes.push({ kind: 'preference', op: 'delete', file: target.statePath });
+    for (const file of existingPreferencePaths) changes.push({ kind: 'preference', op: 'delete', file });
     return { action: 'apply', status: changes.length ? 'native-cleanup' : 'native', native, legacyAlias, preference, changed: changes, restartRequired: false };
   }
 
   for (const spec of TARGETS) {
-    if (marked[spec.kind]) continue;
-    addWrite(spec.kind, target[spec.kind], source[spec.kind], applyReplacements(source[spec.kind], spec.replacements, spec.label));
+    if (marked[spec.kind]) {
+      if (migrated.has(spec.kind)) addWrite(spec.kind, target[spec.kind], originals[spec.kind], source[spec.kind]);
+    } else {
+      addWrite(spec.kind, target[spec.kind], originals[spec.kind], applyReplacements(source[spec.kind], spec.replacements, spec.label));
+    }
   }
   const cleanup = parsePatch(source.patch, target);
   if (cleanupLegacyAlias(cleanup, target)) addWrite('profile', target.patchPath, source.patch, render(cleanup));
-  if (preference) changes.push({ kind: 'preference', op: 'delete', file: target.statePath });
+  for (const file of existingPreferencePaths) changes.push({ kind: 'preference', op: 'delete', file });
   const codeChanged = changes.some((change) => ['backend', 'client', 'settings'].includes(change.kind));
   const status = changes.length === 0 ? 'already-applied'
     : codeChanged ? 'applied'
