@@ -25,6 +25,7 @@ const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-auto-review-default-
 const baseProfileText = '# test profile\n- id: locale\n  name: "@deepseek-ai/dsh-client-locale"\n  config:\n    preference: zh\n';
 let fixtureCounter = 0;
 let pristine;
+let actualNative;
 
 after(() => {
   if (ACTUAL_STATE_ENV === undefined) delete process.env[STATE_ENV];
@@ -160,6 +161,7 @@ function run(f, args) {
 }
 
 function setupBaseline() {
+  const fixtureRoot = fileURLToPath(new URL('./fixtures/legacy-0.4.0-alpha.2/', import.meta.url));
   const baseInstall = path.join(tempRoot, 'base-install');
   const baseProfile = path.join(tempRoot, 'base-profile');
   const base = {
@@ -178,12 +180,16 @@ function setupBaseline() {
     ['dsh-client-ui-permission-presets', 'client.js'],
     ['dsh-settings', 'index.js'],
   ]) {
-    const dir = path.dirname(actualReq.resolve(`@deepseek-ai/${pkg}/package.json`));
     const to = path.join(baseInstall, 'node_modules/@deepseek-ai', pkg);
     fs.mkdirSync(path.join(to, 'lib'), { recursive: true });
-    fs.copyFileSync(path.join(dir, 'package.json'), path.join(to, 'package.json'));
-    fs.copyFileSync(path.join(dir, 'lib', leaf), path.join(to, 'lib', leaf));
+    fs.writeFileSync(path.join(to, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${pkg}`, version: '0.4.0-alpha.2' }));
+    fs.copyFileSync(path.join(fixtureRoot, pkg, 'lib', leaf), path.join(to, 'lib', leaf));
   }
+  actualNative = {
+    backend: fs.readFileSync(path.join(path.dirname(actualReq.resolve('@deepseek-ai/dsh-permission-presets/package.json')), 'lib/index.js'), 'utf8'),
+    client: fs.readFileSync(path.join(path.dirname(actualReq.resolve('@deepseek-ai/dsh-client-ui-permission-presets/package.json')), 'lib/client.js'), 'utf8'),
+    settings: fs.readFileSync(path.join(path.dirname(actualReq.resolve('@deepseek-ai/dsh-settings/package.json')), 'lib/index.js'), 'utf8'),
+  };
   fs.mkdirSync(baseProfile, { recursive: true });
   fs.writeFileSync(path.join(baseProfile, 'package.json'), JSON.stringify({ name: 'test-profile', private: true }));
   fs.writeFileSync(base.patch, baseProfileText);
@@ -426,6 +432,28 @@ test('native support cleans skill artifacts without enabling native Auto review'
   assert.equal(fs.existsSync(f.state), false);
   assert.equal(permissionConfig(f.patch), null);
   assert.equal(hash(f.backend), before);
+  const again = run(f, ['--json']);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.json.status, 'native');
+  assert.deepEqual(again.json.changed, []);
+});
+
+test('DSH 0.4.1-alpha.1 native default-Auto support is recognized and retires the skill', {
+  skip: !(actualNative.backend.includes('defaultOptions: options,') && actualNative.backend.includes('this.specOf(defaultPreset)')),
+}, () => {
+  const f = createFixture();
+  fs.writeFileSync(f.backend, actualNative.backend);
+  fs.writeFileSync(f.client, actualNative.client);
+  fs.writeFileSync(f.settings, actualNative.settings);
+  writePreference(f, true);
+  const before = [hash(f.backend), hash(f.client), hash(f.settings), hash(f.patch)];
+  const result = run(f, ['--json']);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(result.json.native, true);
+  assert.equal(result.json.status, 'native-cleanup');
+  assert.deepEqual(result.json.changed, ['preference']);
+  assert.equal(fs.existsSync(f.state), false);
+  assert.deepEqual([hash(f.backend), hash(f.client), hash(f.settings), hash(f.patch)], before);
   const again = run(f, ['--json']);
   assert.equal(again.status, 0, again.stderr);
   assert.equal(again.json.status, 'native');

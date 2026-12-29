@@ -381,8 +381,10 @@ function upgradeV2Patch(text, spec) {
 
 function looksNativeBackend(text) {
   if (TARGETS[0] && text.includes(BACKEND_MARKER)) return false;
-  const optionLine = text.match(/^\s*defaultOptions:\s*(.+?)\s*,?\s*$/m)?.[1] || '';
-  const advertisesAuto = !/^Object\.keys\(this\.presets\)/.test(optionLine) && /this\.names|AUTO_PRESET/.test(optionLine);
+  const catalogStart = text.indexOf('catalog() {');
+  const catalog = catalogStart >= 0 ? text.slice(catalogStart, catalogStart + 700) : '';
+  const advertisesAuto = /this\.names\.map/.test(catalog)
+    && /defaultOptions:\s*(?:options|this\.names\.map|this\.names\b)/.test(catalog);
   const start = text.indexOf('this.defaultSettings = () => {');
   const block = start >= 0 ? text.slice(start, start + 720) : '';
   const oldGuard = /if \(!Object\.hasOwn\(this\.presets, defaultPreset\)\)/.test(block);
@@ -590,7 +592,7 @@ function labelsFor(plan) {
   }
   if (plan.native) {
     if (plan.status === 'native') return ['状态：DSH 已原生支持，无需补丁'];
-    return ['状态：DSH 已原生支持，已清理本 skill 的残留', '没有自动选择原生「自动审查」；请在设置中自行选择并确认。'];
+    return ['状态：DSH 已原生支持，已清理本 skill 的残留', '没有自动选择原生「自动」；请在设置中自行选择并确认。'];
   }
   if (plan.status === 'already-applied') {
     return ['状态：补丁已就位，无需重复写入', '若尚自补丁写入后未重启 DSH Web 宿主，请重启一次；仅刷新页面不够。'];
